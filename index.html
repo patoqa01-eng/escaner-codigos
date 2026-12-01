@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Escáner de códigos</title>
+<style>
+  body { font-family: system-ui, Arial, sans-serif; margin: 0; padding: 12px; background: #f4f6f8; color: #222; }
+  h1 { font-size: 20px; margin: 4px 0 12px; }
+  label { display: block; font-weight: 600; margin-top: 10px; font-size: 14px; }
+  input, select, textarea { width: 100%; box-sizing: border-box; padding: 10px; font-size: 16px; border: 1px solid #bbb; border-radius: 8px; margin-top: 4px; background: #fff; }
+  #video { width: 100%; border-radius: 8px; background: #000; margin-top: 8px; display: none; }
+  button { width: 100%; padding: 14px; font-size: 17px; border: 0; border-radius: 8px; background: #1565c0; color: #fff; margin-top: 12px; }
+  button.sec { background: #546e7a; }
+  #estado { margin-top: 10px; font-size: 15px; min-height: 22px; }
+  .ok { color: #2e7d32; }
+  .err { color: #c62828; }
+</style>
+</head>
+<body>
+<h1>Escáner de códigos</h1>
+
+<label for="tipo">Tipo</label>
+<select id="tipo">
+  <option value="Bodega">Bodega</option>
+  <option value="Medidor">Medidor</option>
+</select>
+
+<button id="btnCam" class="sec" type="button">Abrir / cerrar cámara</button>
+<video id="video" playsinline muted></video>
+
+<label for="codigo">Código</label>
+<input id="codigo" type="text" inputmode="numeric" placeholder="Escanee o escriba el código">
+<input type="hidden" id="formato" value="">
+
+<label for="cantidad" id="lblCantidad">Cantidad</label>
+<input id="cantidad" type="number" inputmode="decimal" step="any">
+
+<label for="usuario">Usuario</label>
+<input id="usuario" type="text">
+
+<label for="notas">Notas</label>
+<textarea id="notas" rows="2"></textarea>
+
+<button id="btnGuardar" type="button">Guardar</button>
+<div id="estado"></div>
+
+<script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script>
+  const URL_APPS_SCRIPT = 'https://script.google.com/macros/s/AKfycbx8paucYQw_BqeleXMiAHXKMDkU8qzkuYvP8CVLHLGfyPBIz3hIQqJVBm5wIxh2LB4/exec';
+  const TOKEN = 'esc-Qx7mP2vR9kLw4Ztb';
+
+  const estado = document.getElementById('estado');
+  const video = document.getElementById('video');
+  const tipo = document.getElementById('tipo');
+  const lblCantidad = document.getElementById('lblCantidad');
+  let controles = null;
+
+  function mostrar(msg, clase) {
+    estado.textContent = msg;
+    estado.className = clase || '';
+  }
+
+  function actualizarEtiqueta() {
+    lblCantidad.textContent = tipo.value === 'Medidor' ? 'Lectura' : 'Cantidad';
+  }
+  tipo.addEventListener('change', actualizarEtiqueta);
+  actualizarEtiqueta();
+
+  const usuarioGuardado = localStorage.getItem('usuario');
+  if (usuarioGuardado) document.getElementById('usuario').value = usuarioGuardado;
+
+  function detenerCamara() {
+    if (controles) {
+      controles.stop();
+      controles = null;
+    }
+    video.style.display = 'none';
+  }
+
+  document.getElementById('btnCam').addEventListener('click', async () => {
+    if (controles) {
+      detenerCamara();
+      mostrar('Cámara cerrada.', '');
+      return;
+    }
+    try {
+      const hints = new Map();
+      hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [
+        ZXing.BarcodeFormat.EAN_13,
+        ZXing.BarcodeFormat.CODE_128
+      ]);
+      const lector = new ZXing.BrowserMultiFormatReader(hints);
+      video.style.display = 'block';
+      controles = await lector.decodeFromVideoDevice(undefined, video, (resultado) => {
+        if (resultado) {
+          document.getElementById('codigo').value = resultado.getText();
+          document.getElementById('formato').value = ZXing.BarcodeFormat[resultado.getBarcodeFormat()] || '';
+          mostrar('Código leído: ' + resultado.getText(), 'ok');
+          detenerCamara();
+        }
+      });
+    } catch (e) {
+      detenerCamara();
+      mostrar('No se pudo abrir la cámara: ' + e, 'err');
+    }
+  });
+
+  document.getElementById('btnGuardar').addEventListener('click', async () => {
+    const codigo = document.getElementById('codigo').value.trim();
+    const cantidad = document.getElementById('cantidad').value.trim();
+    const usuario = document.getElementById('usuario').value.trim();
+    const notas = document.getElementById('notas').value.trim();
+    const formato = document.getElementById('formato').value || 'manual';
+
+    if (!codigo) { mostrar('Falta el código.', 'err'); return; }
+    if (!cantidad) { mostrar('Falta la cantidad o lectura.', 'err'); return; }
+    if (!usuario) { mostrar('Falta el usuario.', 'err'); return; }
+
+    localStorage.setItem('usuario', usuario);
+
+    const datos = {
+      token: TOKEN,
+      hoja: 'Escaneos',
+      fecha: new Date().toISOString(),
+      tipo: tipo.value,
+      codigo: codigo,
+      formato: formato,
+      cantidad: cantidad,
+      usuario: usuario,
+      notas: notas
+    };
+
+    mostrar('Guardando...', '');
+    try {
+      await fetch(URL_APPS_SCRIPT, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(datos)
+      });
+      mostrar('Enviado. Revise la pestaña Escaneos de la hoja.', 'ok');
+      document.getElementById('codigo').value = '';
+      document.getElementById('formato').value = '';
+      document.getElementById('cantidad').value = '';
+      document.getElementById('notas').value = '';
+    } catch (e) {
+      mostrar('Error al enviar: ' + e, 'err');
+    }
+  });
+</script>
+</body>
+</html>
